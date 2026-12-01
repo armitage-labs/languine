@@ -58,20 +58,70 @@ describe("lib/auth", () => {
   test("isOwnerRequest is permissive in development", async () => {
     (process.env as Record<string, string | undefined>).NODE_ENV = "development";
     const { isOwnerRequest } = await import("../auth");
-    expect(isOwnerRequest(new Headers())).toBe(true);
+    expect(isOwnerRequest()).toBe(true);
   });
 
-  test("isOwnerRequest requires Vercel headers in production", async () => {
+  test("isOwnerRequest is never granted on a deployed build", async () => {
     (process.env as Record<string, string | undefined>).NODE_ENV = "production";
-    delete process.env.VERCEL_ENV;
     const { isOwnerRequest } = await import("../auth");
 
-    expect(isOwnerRequest(new Headers())).toBe(false);
-    expect(
-      isOwnerRequest(new Headers({ "x-vercel-id-token": "x" })),
-    ).toBe(true);
-    expect(
-      isOwnerRequest(new Headers({ "x-vercel-protection-bypass": "x" })),
-    ).toBe(true);
+    for (const vercelEnv of [undefined, "production", "preview"]) {
+      if (vercelEnv) process.env.VERCEL_ENV = vercelEnv;
+      else delete process.env.VERCEL_ENV;
+      expect(isOwnerRequest()).toBe(false);
+    }
   });
+});
+
+describe("trpc context on a deployed build", () => {
+  const PROTECTION_HEADERS = ["x-vercel-protection-bypass", "x-vercel-id-token"];
+
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    process.env.LANGUINE_API_KEY = "real-key";
+  });
+
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  for (const vercelEnv of [undefined, "production", "preview"]) {
+    const label = vercelEnv ?? "unset";
+
+    test(`a Vercel protection header alone is not a caller (VERCEL_ENV ${label})`, async () => {
+      if (vercelEnv) process.env.VERCEL_ENV = vercelEnv;
+      else delete process.env.VERCEL_ENV;
+      const { createTRPCContext } = await import("../../trpc/init");
+
+      expect((await createTRPCContext({ headers: new Headers() })).caller).toBe(
+        null,
+      );
+      for (const name of PROTECTION_HEADERS) {
+        const ctx = await createTRPCContext({
+          headers: new Headers({ [name]: "x" }),
+        });
+        expect(ctx.caller).toBe(null);
+      }
+    });
+
+    test(`the API key is still a caller (VERCEL_ENV ${label})`, async () => {
+      if (vercelEnv) process.env.VERCEL_ENV = vercelEnv;
+      else delete process.env.VERCEL_ENV;
+      const { createTRPCContext } = await import("../../trpc/init");
+
+      const ok = await createTRPCContext({
+        headers: new Headers({ "x-api-key": "real-key" }),
+      });
+      expect(ok.caller).toBe("api-key");
+
+      const wrong = await createTRPCContext({
+        headers: new Headers({
+          "x-api-key": "wrong-key",
+          "x-vercel-protection-bypass": "x",
+        }),
+      });
+      expect(wrong.caller).toBe(null);
+    });
+  }
 });

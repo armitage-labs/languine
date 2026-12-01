@@ -18,7 +18,7 @@ export const createTRPCContext = async (opts: {
     return { caller: "api-key", headers: opts.headers };
   }
 
-  if (isOwnerRequest(opts.headers)) {
+  if (isOwnerRequest()) {
     return { caller: "owner", headers: opts.headers };
   }
 

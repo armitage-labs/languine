@@ -38,24 +38,18 @@ export function readApiKeyFromHeaders(headers: Headers): string | null {
 }
 
 /**
- * Returns true if the incoming request carries Vercel Deployment Protection
- * bypass cookies / signed headers (i.e. the dashboard is being viewed by an
- * authorized owner). We trust Vercel's edge to gate the dashboard, so any
- * request that reaches us with these markers is considered an owner request.
+ * The owner path exists for local development only: with `next dev` there is
+ * no API key at hand, so tRPC calls to a server running on your own machine
+ * are let through.
  *
- * Locally (no Vercel envelope), we allow access when running in development.
+ * A deployed build never grants it. A request header can't prove who is
+ * calling: its presence says nothing about its value, and Vercel only checks
+ * its own protection headers on deployments that have Deployment Protection
+ * switched on. Every caller of a deployed build (the CLI and the GitHub
+ * Action) authenticates with `LANGUINE_API_KEY`.
  */
-export function isOwnerRequest(headers: Headers): boolean {
-  if (process.env.NODE_ENV !== "production") return true;
-  if (process.env.VERCEL_ENV === "preview") return true;
-
-  const protectionBypass = headers.get("x-vercel-protection-bypass");
-  if (protectionBypass) return true;
-
-  const idToken = headers.get("x-vercel-id-token");
-  if (idToken) return true;
-
-  return false;
+export function isOwnerRequest(): boolean {
+  return process.env.NODE_ENV !== "production";
 }
 
 export function requireApiKey(headers: Headers): void {
